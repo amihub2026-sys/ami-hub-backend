@@ -2,15 +2,18 @@ const mongoose = require("mongoose");
 
 const userSchema = new mongoose.Schema(
 {
-fullName: {
-    type: String,
-    default: ""
-},
+    fullName: {
+        type: String,
+        default: ""
+    },
 
+    // MOBILE - OPTIONAL FOR GOOGLE USERS
     mobile: {
         type: String,
-        required: true,
-        unique: true
+        required: function () {
+            return !this.googleId;
+        },
+        trim: true
     },
 
     email: {
@@ -19,15 +22,35 @@ fullName: {
         trim: true,
         lowercase: true
     },
-username: {
-    type: String,
-    sparse: true,
-    trim: true
-},
-password: {
-    type: String,
-    required: false
-},
+
+    // GOOGLE AUTHENTICATION
+    googleId: {
+        type: String,
+        unique: true,
+        sparse: true
+    },
+
+    profileImage: {
+        type: String,
+        default: ""
+    },
+
+    googleLinkedAt: {
+        type: Date,
+        default: null
+    },
+
+    username: {
+        type: String,
+        sparse: true,
+        trim: true
+    },
+
+    password: {
+        type: String,
+        required: false
+    },
+
     role: {
         type: String,
         enum: ["user", "admin"],
@@ -38,19 +61,21 @@ password: {
         type: Boolean,
         default: false
     },
-sellerSince: {
-    type: Date,
-    default: null
-},
 
-sellerStatus: {
-    type: String,
-    enum: [
-        "user",
-        "seller"
-    ],
-    default: "user"
-},
+    sellerSince: {
+        type: Date,
+        default: null
+    },
+
+    sellerStatus: {
+        type: String,
+        enum: [
+            "user",
+            "seller"
+        ],
+        default: "user"
+    },
+
     isActive: {
         type: Boolean,
         default: true
@@ -68,10 +93,28 @@ sellerStatus: {
 
 },
 {
-    timestamps:true
+    timestamps: true
 }
 );
 
+
+// ==========================================
+// MOBILE UNIQUE SPARSE INDEX
+// ==========================================
+
+userSchema.index(
+    { mobile: 1 },
+    {
+        name: "mobile_unique_sparse",
+        unique: true,
+        sparse: true
+    }
+);
+
+
+// ==========================================
+// EXPORT USER MODEL
+// ==========================================
 
 module.exports = mongoose.model(
     "User",
