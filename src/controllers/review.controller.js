@@ -18,10 +18,10 @@ const updatePostRating = async (postId) => {
   const avg = result[0]?.averageRating || 0;
   const count = result[0]?.totalReviews || 0;
 
-  await Post.findByIdAndUpdate(postId, {
-    ratingAverage: avg.toFixed(1),
-    reviewsCount: count
-  });
+ await Post.findByIdAndUpdate(postId, {
+  ratingAverage: avg.toFixed(1),
+  reviewsCount: count
+});
 };
 
 const createReview = async (req, res) => {
