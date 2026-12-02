@@ -16,6 +16,17 @@ const userSchema = new mongoose.Schema(
         trim: true
     },
 
+    // NEW - MOBILE OTP VERIFICATION
+    isMobileVerified: {
+        type: Boolean,
+        default: false
+    },
+
+    mobileVerifiedAt: {
+        type: Date,
+        default: null
+    },
+
     email: {
         type: String,
         sparse: true,
