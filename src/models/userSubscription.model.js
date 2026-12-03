@@ -88,7 +88,27 @@ const userSubscriptionSchema = new mongoose.Schema(
     timestamps: true
   }
 );
+// PREVENT DUPLICATE RAZORPAY PAYMENT ACTIVATION
 
+userSubscriptionSchema.index(
+  { razorpayPaymentId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      razorpayPaymentId: { $type: "string" }
+    }
+  }
+);
+
+userSubscriptionSchema.index(
+  { razorpayOrderId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      razorpayOrderId: { $type: "string" }
+    }
+  }
+);
 module.exports = mongoose.model(
   "UserSubscription",
   userSubscriptionSchema
