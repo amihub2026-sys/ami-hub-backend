@@ -1,7 +1,7 @@
 const razorpay = require("../services/razorpay.service");
 const crypto = require("crypto");
 const mongoose = require("mongoose");
-
+const Post = require("../models/post.model");
 const PaymentOrder = require("../models/paymentOrder.model");
 const UserSubscription = require("../models/userSubscription.model");
 const SubscriptionPlan = require("../models/subscriptionPlan.model");
@@ -24,7 +24,11 @@ exports.createOrder = async (req, res) => {
       });
     }
 
-    const { planId, planType = "boost" } = req.body;
+   const {
+  planId,
+  planType = "boost",
+  postId
+} = req.body;
 
     // VALIDATE PLAN ID
 
@@ -185,24 +189,27 @@ exports.createOrder = async (req, res) => {
     // ======================================
     // STORE ORDER IN MONGODB
     // ======================================
+const savedOrder = await PaymentOrder.create({
 
-    const savedOrder = await PaymentOrder.create({
-      userId,
+  userId,
 
-      planId: plan._id,
+  planId: plan._id,
 
-      planType,
+  planType,
 
-      amount,
+  postId: boostPostId,
 
-      currency: "INR",
+  amount,
 
-      razorpayOrderId: order.id,
+  currency: "INR",
 
-      status: "created",
+  razorpayOrderId: order.id,
 
-      planSnapshot
-    });
+  status: "created",
+
+  planSnapshot
+
+});
 
     console.log(
       "PAYMENT ORDER SAVED:",
@@ -483,7 +490,36 @@ exports.verifyPayment = async (req, res) => {
 
         return;
       }
+// VALIDATE BOOST POST OWNERSHIP
 
+let boostPostId = null;
+
+if (planType === "boost") {
+
+  if (
+    !postId ||
+    !mongoose.isValidObjectId(postId)
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "Valid post ID is required"
+    });
+  }
+
+  const post = await Post.findOne({
+    _id: postId,
+    sellerId: userId
+  });
+
+  if (!post) {
+    return res.status(403).json({
+      success: false,
+      message: "Post not found or access denied"
+    });
+  }
+
+  boostPostId = post._id;
+}
       // ====================================
       // ACTIVATE PAID SUBSCRIPTION
       // ====================================
