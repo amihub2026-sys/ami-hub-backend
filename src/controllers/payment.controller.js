@@ -1,6 +1,7 @@
 const razorpay = require("../services/razorpay.service");
 const crypto = require("crypto");
 const mongoose = require("mongoose");
+
 const Post = require("../models/post.model");
 const PaymentOrder = require("../models/paymentOrder.model");
 const UserSubscription = require("../models/userSubscription.model");
@@ -24,13 +25,18 @@ exports.createOrder = async (req, res) => {
       });
     }
 
-   const {
-  planId,
-  planType = "boost",
-  postId
-} = req.body;
+    const {
+      planId,
+      planType = "boost",
+      postId
+    } = req.body;
 
+    let boostPostId = null;
+
+
+    // ======================================
     // VALIDATE PLAN ID
+    // ======================================
 
     if (
       !planId ||
@@ -43,7 +49,10 @@ exports.createOrder = async (req, res) => {
       });
     }
 
+
+    // ======================================
     // VALIDATE PLAN TYPE
+    // ======================================
 
     if (!["subscription", "boost"].includes(planType)) {
       return res.status(400).json({
@@ -52,9 +61,45 @@ exports.createOrder = async (req, res) => {
       });
     }
 
-    const selectedPlanId = planId.trim();
 
-    // SELECT CORRECT MODEL
+    // ======================================
+    // VALIDATE FEATURED POST OWNERSHIP
+    // ======================================
+
+    if (planType === "boost") {
+
+      if (
+        !postId ||
+        !mongoose.isValidObjectId(postId)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Valid post ID is required"
+        });
+      }
+
+      const post = await Post.findOne({
+        _id: postId,
+        sellerId: userId
+      });
+
+      if (!post) {
+        return res.status(403).json({
+          success: false,
+          message: "Post not found or access denied"
+        });
+      }
+
+      boostPostId = post._id;
+
+    }
+
+
+    // ======================================
+    // SELECT CORRECT PLAN MODEL
+    // ======================================
+
+    const selectedPlanId = planId.trim();
 
     const Model =
       planType === "subscription"
@@ -66,36 +111,9 @@ exports.createOrder = async (req, res) => {
         ? "planId"
         : "boostPlanId";
 
+
     // SUPPORT MONGODB ID AND CUSTOM PLAN ID
-// VALIDATE FEATURED POST
 
-if (planType === "boost") {
-
-  if (
-    !postId ||
-    !mongoose.isValidObjectId(postId)
-  ) {
-    return res.status(400).json({
-      success: false,
-      message: "Valid post ID is required"
-    });
-  }
-
-  const post = await Post.findOne({
-    _id: postId,
-    sellerId: userId
-  });
-
-  if (!post) {
-    return res.status(403).json({
-      success: false,
-      message: "Post not found or access denied"
-    });
-  }
-
-  boostPostId = post._id;
-
-}
     const query = mongoose.isValidObjectId(selectedPlanId)
       ? {
           $or: [
@@ -107,7 +125,10 @@ if (planType === "boost") {
           [customIdField]: selectedPlanId
         };
 
+
+    // ======================================
     // FIND ACTIVE PLAN
+    // ======================================
 
     const plan = await Model.findOne({
       ...query,
@@ -121,7 +142,10 @@ if (planType === "boost") {
       });
     }
 
+
+    // ======================================
     // CALCULATE AMOUNT FROM DATABASE
+    // ======================================
 
     const amount = Math.round(
       Number(plan.price) * 100
@@ -137,29 +161,44 @@ if (planType === "boost") {
       });
     }
 
-    // SAVE PLAN SNAPSHOT
+
+    // ======================================
+    // SAVE ORIGINAL PLAN DETAILS
+    // ======================================
 
     const planSnapshot = {
-      planName: plan.planName || plan.boostName,
 
-      price: Number(plan.price),
+      planName:
+        plan.planName || plan.boostName,
 
-      duration: Number(
-        plan.duration ?? plan.durationDays ?? 1
-      ),
+      price:
+        Number(plan.price),
 
-      postLimit: Number(plan.postLimit ?? 0),
+      duration:
+        Number(
+          plan.duration ??
+          plan.durationDays ??
+          1
+        ),
 
-      adLimit: Number(plan.adLimit ?? 0)
+      postLimit:
+        Number(plan.postLimit ?? 0),
+
+      adLimit:
+        Number(plan.adLimit ?? 0)
+
     };
+
 
     // VALIDATE PLAN CONFIGURATION
 
     if (
       !Number.isInteger(planSnapshot.duration) ||
       planSnapshot.duration < 1 ||
+
       !Number.isInteger(planSnapshot.postLimit) ||
       planSnapshot.postLimit < 0 ||
+
       !Number.isInteger(planSnapshot.adLimit) ||
       planSnapshot.adLimit < 0
     ) {
@@ -168,6 +207,7 @@ if (planType === "boost") {
         message: "Invalid plan configuration"
       });
     }
+
 
     if (
       planType === "subscription" &&
@@ -179,11 +219,28 @@ if (planType === "boost") {
       });
     }
 
+
+    // ======================================
+    // RAZORPAY ORDER NOTES
+    // ======================================
+
+    const notes = {
+      userId: String(userId),
+      planId: String(plan._id),
+      planType
+    };
+
+    if (boostPostId) {
+      notes.postId = String(boostPostId);
+    }
+
+
     // ======================================
     // CREATE RAZORPAY ORDER
     // ======================================
 
     const order = await razorpay.orders.create({
+
       amount,
 
       currency: "INR",
@@ -191,53 +248,86 @@ if (planType === "boost") {
       receipt:
         "ami_" + crypto.randomBytes(12).toString("hex"),
 
-      notes: {
-        userId: String(userId),
-        planId: String(plan._id),
-        planType
-      }
+      notes
+
     });
+
 
     if (
       !order?.id ||
       order.amount !== amount ||
       order.currency !== "INR"
     ) {
-      throw new Error("Invalid Razorpay order response");
+      throw new Error(
+        "Invalid Razorpay order response"
+      );
     }
 
+
     console.log("\n========== PAYMENT ORDER ==========");
-    console.log("DATABASE:", mongoose.connection.name);
-    console.log("USER ID:", String(userId));
-    console.log("PLAN TYPE:", planType);
-    console.log("PLAN ID:", String(plan._id));
-    console.log("PLAN PRICE:", amount / 100);
-    console.log("RAZORPAY ORDER:", order.id);
+
+    console.log(
+      "DATABASE:",
+      mongoose.connection.name
+    );
+
+    console.log(
+      "USER ID:",
+      String(userId)
+    );
+
+    console.log(
+      "PLAN TYPE:",
+      planType
+    );
+
+    console.log(
+      "PLAN ID:",
+      String(plan._id)
+    );
+
+    console.log(
+      "POST ID:",
+      boostPostId ? String(boostPostId) : "Not required"
+    );
+
+    console.log(
+      "PLAN PRICE:",
+      amount / 100
+    );
+
+    console.log(
+      "RAZORPAY ORDER:",
+      order.id
+    );
+
 
     // ======================================
-    // STORE ORDER IN MONGODB
+    // STORE PAYMENT ORDER IN MONGODB
     // ======================================
-const savedOrder = await PaymentOrder.create({
 
-  userId,
+    const savedOrder = await PaymentOrder.create({
 
-  planId: plan._id,
+      userId,
 
-  planType,
+      planId: plan._id,
 
-  postId: boostPostId,
+      planType,
 
-  amount,
+      postId: boostPostId,
 
-  currency: "INR",
+      amount,
 
-  razorpayOrderId: order.id,
+      currency: "INR",
 
-  status: "created",
+      razorpayOrderId: order.id,
 
-  planSnapshot
+      status: "created",
 
-});
+      planSnapshot
+
+    });
+
 
     console.log(
       "PAYMENT ORDER SAVED:",
@@ -256,36 +346,60 @@ const savedOrder = await PaymentOrder.create({
 
     console.log("===================================\n");
 
-    // RETURN ORDER ONLY AFTER DATABASE SAVE
+
+    // RETURN ORDER AFTER DATABASE SAVE
 
     return res.status(200).json({
       success: true,
       order
     });
 
- } catch (error) {
 
-  console.error("\n========== CREATE ORDER ERROR ==========");
+  } catch (error) {
 
-  console.error("STATUS CODE:", error?.statusCode);
+    console.error(
+      "\n========== CREATE ORDER ERROR =========="
+    );
 
-  console.error("ERROR CODE:", error?.error?.code);
+    console.error(
+      "STATUS CODE:",
+      error?.statusCode
+    );
 
-  console.error("DESCRIPTION:", error?.error?.description);
+    console.error(
+      "ERROR CODE:",
+      error?.error?.code
+    );
 
-  console.error("REASON:", error?.error?.reason);
+    console.error(
+      "DESCRIPTION:",
+      error?.error?.description
+    );
 
-  console.error("MESSAGE:", error?.message);
+    console.error(
+      "REASON:",
+      error?.error?.reason
+    );
 
-  console.error("========================================\n");
+    console.error(
+      "MESSAGE:",
+      error?.message
+    );
 
-  return res.status(500).json({
-    success: false,
-    message: "Unable to create Razorpay order"
-  });
+    console.error(
+      "========================================\n"
+    );
 
-}
+    return res.status(500).json({
+      success: false,
+      message: "Unable to create Razorpay order"
+    });
+
+  }
+
 };
+
+
 
 
 // ==========================================
@@ -298,6 +412,11 @@ exports.verifyPayment = async (req, res) => {
 
   try {
 
+
+    // ======================================
+    // CHECK AUTHENTICATION
+    // ======================================
+
     const userId = req.user?._id;
 
     if (!userId) {
@@ -307,20 +426,27 @@ exports.verifyPayment = async (req, res) => {
       });
     }
 
+
     const {
       razorpay_order_id,
       razorpay_payment_id,
       razorpay_signature
     } = req.body;
 
+
+    // ======================================
     // VALIDATE PAYMENT DETAILS
+    // ======================================
 
     if (
       typeof razorpay_order_id !== "string" ||
       !razorpay_order_id ||
+
       typeof razorpay_payment_id !== "string" ||
       !razorpay_payment_id ||
+
       typeof razorpay_signature !== "string" ||
+
       !/^[a-f0-9]{64}$/i.test(razorpay_signature)
     ) {
       return res.status(400).json({
@@ -329,20 +455,42 @@ exports.verifyPayment = async (req, res) => {
       });
     }
 
+
     console.log("\n========== PAYMENT VERIFY ==========");
-    console.log("DATABASE:", mongoose.connection.name);
-    console.log("USER ID:", String(userId));
-    console.log("ORDER ID:", razorpay_order_id);
-    console.log("PAYMENT ID:", razorpay_payment_id);
+
+    console.log(
+      "DATABASE:",
+      mongoose.connection.name
+    );
+
+    console.log(
+      "USER ID:",
+      String(userId)
+    );
+
+    console.log(
+      "ORDER ID:",
+      razorpay_order_id
+    );
+
+    console.log(
+      "PAYMENT ID:",
+      razorpay_payment_id
+    );
+
 
     // ======================================
     // FIND ORIGINAL PAYMENT ORDER
     // ======================================
 
     const paymentOrder = await PaymentOrder.findOne({
+
       razorpayOrderId: razorpay_order_id,
+
       userId
+
     });
+
 
     if (!paymentOrder) {
 
@@ -358,29 +506,68 @@ exports.verifyPayment = async (req, res) => {
 
     }
 
-    console.log("ORIGINAL PAYMENT ORDER FOUND");
+
+    console.log(
+      "ORIGINAL PAYMENT ORDER FOUND"
+    );
+
+
+    // ======================================
+    // GET PLAN TYPE FROM STORED ORDER
+    // ======================================
+
+    const planType = paymentOrder.planType;
+
+    const postId = paymentOrder.postId;
+
+
+    if (!["subscription", "boost"].includes(planType)) {
+      return res.status(409).json({
+        success: false,
+        message: "Invalid stored payment plan type"
+      });
+    }
+
+
+    console.log(
+      "STORED PLAN TYPE:",
+      planType
+    );
+
+    console.log(
+      "STORED POST ID:",
+      postId ? String(postId) : "Not required"
+    );
+
 
     // ======================================
     // VERIFY RAZORPAY SIGNATURE
     // ======================================
 
     const expectedSignature = crypto
+
       .createHmac(
         "sha256",
-        process.env.RAZORPAY_KEY_SECRET
+        process.env.RAZORPAY_KEY_SECRET?.trim()
       )
+
       .update(
         paymentOrder.razorpayOrderId +
         "|" +
         razorpay_payment_id
       )
+
       .digest("hex");
 
+
     const signatureValid = crypto.timingSafeEqual(
+
       Buffer.from(expectedSignature, "hex"),
 
       Buffer.from(razorpay_signature, "hex")
+
     );
+
 
     if (!signatureValid) {
       return res.status(400).json({
@@ -389,22 +576,36 @@ exports.verifyPayment = async (req, res) => {
       });
     }
 
-    console.log("PAYMENT SIGNATURE VERIFIED");
+
+    console.log(
+      "PAYMENT SIGNATURE VERIFIED"
+    );
+
 
     // ======================================
-    // FETCH PAYMENT FROM RAZORPAY
+    // FETCH ACTUAL RAZORPAY PAYMENT
     // ======================================
 
     const payment = await razorpay.payments.fetch(
       razorpay_payment_id
     );
 
+
     if (
+
       !payment ||
+
       payment.id !== razorpay_payment_id ||
-      payment.order_id !== paymentOrder.razorpayOrderId ||
-      payment.amount !== paymentOrder.amount ||
-      payment.currency !== paymentOrder.currency
+
+      payment.order_id !==
+        paymentOrder.razorpayOrderId ||
+
+      payment.amount !==
+        paymentOrder.amount ||
+
+      payment.currency !==
+        paymentOrder.currency
+
     ) {
       return res.status(409).json({
         success: false,
@@ -412,24 +613,37 @@ exports.verifyPayment = async (req, res) => {
       });
     }
 
+
+    // ======================================
+    // CHECK PAYMENT CAPTURE STATUS
+    // ======================================
+
     if (payment.status !== "captured") {
+
       return res.status(409).json({
         success: false,
         message:
           "Payment is not captured yet. Do not pay again."
       });
+
     }
 
-    // PREVENT ACTIVATION OF REFUNDED PAYMENTS
+
+    // ======================================
+    // CHECK REFUNDED PAYMENT
+    // ======================================
 
     if (
       Number(payment.amount_refunded || 0) > 0
     ) {
+
       return res.status(409).json({
         success: false,
         message: "This payment has been refunded"
       });
+
     }
+
 
     console.log(
       "RAZORPAY PAYMENT STATUS:",
@@ -441,6 +655,7 @@ exports.verifyPayment = async (req, res) => {
       payment.amount / 100
     );
 
+
     // ======================================
     // START MONGODB TRANSACTION
     // ======================================
@@ -448,201 +663,322 @@ exports.verifyPayment = async (req, res) => {
     session = await mongoose.startSession();
 
     let subscription = null;
+
     let alreadyActivated = false;
+
 
     await session.withTransaction(async () => {
 
+
       subscription = null;
+
       alreadyActivated = false;
 
+
+      // ====================================
+      // GET ORIGINAL ORDER AGAIN
+      // ====================================
+
       const order = await PaymentOrder.findOne({
+
         _id: paymentOrder._id,
+
         userId
+
       }).session(session);
 
+
       if (!order) {
-        throw new Error("Payment order not found");
-      }
-
-      // PREVENT PAYMENT ID MISMATCH
-
-      if (
-        order.razorpayPaymentId &&
-        order.razorpayPaymentId !== razorpay_payment_id
-      ) {
         throw new Error(
-          "Order already linked to another payment"
+          "Payment order not found"
         );
       }
 
+
+      // ====================================
+      // CHECK PAYMENT ID MISMATCH
+      // ====================================
+
+      if (
+
+        order.razorpayPaymentId &&
+
+        order.razorpayPaymentId !==
+          razorpay_payment_id
+
+      ) {
+
+        throw new Error(
+          "Order already linked to another payment"
+        );
+
+      }
+
+
+      // ====================================
       // PREVENT DUPLICATE PAYMENT USAGE
+      // ====================================
 
       const duplicateOrder = await PaymentOrder.findOne({
-        razorpayPaymentId: razorpay_payment_id,
+
+        razorpayPaymentId:
+          razorpay_payment_id,
 
         _id: {
           $ne: order._id
         }
+
       }).session(session);
 
+
       if (duplicateOrder) {
-        throw new Error("Payment already used");
+
+        throw new Error(
+          "Payment already used"
+        );
+
       }
 
+
       // ====================================
-      // HANDLE ALREADY ACTIVATED SUBSCRIPTION
+      // HANDLE ALREADY ACTIVATED PAYMENT
       // ====================================
 
       if (order.activatedAt) {
 
-        subscription = await UserSubscription.findOne({
-          userId,
 
-          razorpayOrderId:
-            order.razorpayOrderId,
+        if (order.planType === "subscription") {
 
-          razorpayPaymentId:
-            razorpay_payment_id
-        }).session(session);
+          subscription = await UserSubscription.findOne({
 
-        if (
-          order.planType === "subscription" &&
-          !subscription
-        ) {
-          throw new Error(
-            "Activated subscription record not found"
-          );
+            userId,
+
+            razorpayOrderId:
+              order.razorpayOrderId,
+
+            razorpayPaymentId:
+              razorpay_payment_id
+
+          }).session(session);
+
+
+          if (!subscription) {
+
+            throw new Error(
+              "Activated subscription record not found"
+            );
+
+          }
+
         }
+
 
         alreadyActivated = true;
 
         return;
+
       }
-// VALIDATE BOOST POST OWNERSHIP
 
-let boostPostId = null;
 
-if (planType === "boost") {
+      // ====================================
+      // FEATURED BOOST PAYMENT VERIFICATION
+      // ====================================
 
-  if (
-    !postId ||
-    !mongoose.isValidObjectId(postId)
-  ) {
-    return res.status(400).json({
-      success: false,
-      message: "Valid post ID is required"
-    });
-  }
+      if (order.planType === "boost") {
 
-  const post = await Post.findOne({
-    _id: postId,
-    sellerId: userId
-  });
 
-  if (!post) {
-    return res.status(403).json({
-      success: false,
-      message: "Post not found or access denied"
-    });
-  }
+        // USE POST ID FROM STORED PAYMENT ORDER
 
-  boostPostId = post._id;
-}
+        if (
+          !order.postId ||
+          !mongoose.isValidObjectId(order.postId)
+        ) {
+
+          throw new Error(
+            "Stored boost post ID is missing"
+          );
+
+        }
+
+
+        // CHECK ORIGINAL POST OWNERSHIP
+
+        const post = await Post.findOne({
+
+          _id: order.postId,
+
+          sellerId: userId
+
+        }).session(session);
+
+
+        if (!post) {
+
+          throw new Error(
+            "Boost post not found or access denied"
+          );
+
+        }
+
+
+        console.log(
+          "BOOST POST VERIFIED:",
+          String(post._id)
+        );
+
+
+        // DO NOT ACTIVATE FEATURED POST HERE.
+        // boostPlan.controller.js handles activation
+        // and prevents duplicate boost consumption.
+
+
+      }
+
+
       // ====================================
       // ACTIVATE PAID SUBSCRIPTION
       // ====================================
 
       if (order.planType === "subscription") {
 
+
         const existing = await UserSubscription.findOne({
-          razorpayPaymentId: razorpay_payment_id
+
+          razorpayPaymentId:
+            razorpay_payment_id
+
         }).session(session);
+
 
         if (existing) {
 
+
           if (
-            String(existing.userId) !== String(userId) ||
+
+            String(existing.userId) !==
+              String(userId) ||
 
             existing.razorpayOrderId !==
               order.razorpayOrderId ||
 
             String(existing.planId) !==
               String(order.planId)
+
           ) {
+
             throw new Error(
               "Payment already used by another purchase"
             );
+
           }
+
 
           subscription = existing;
 
           alreadyActivated = true;
 
+
         } else {
 
-          const snapshot = order.planSnapshot;
 
-          const duration = Number(snapshot?.duration);
+          const snapshot =
+            order.planSnapshot;
 
-          const postLimit = Number(snapshot?.postLimit);
 
-          const adLimit = Number(snapshot?.adLimit);
+          const duration =
+            Number(snapshot?.duration);
 
-          // VALIDATE SAVED PLAN SNAPSHOT
+
+          const postLimit =
+            Number(snapshot?.postLimit);
+
+
+          const adLimit =
+            Number(snapshot?.adLimit);
+
+
+          // VALIDATE SAVED SUBSCRIPTION PLAN
 
           if (
+
             !Number.isInteger(duration) ||
             duration < 1 ||
+
             !Number.isInteger(postLimit) ||
             postLimit < 1 ||
+
             !Number.isInteger(adLimit) ||
             adLimit < 0
+
           ) {
+
             throw new Error(
               "Invalid saved plan configuration"
             );
+
           }
 
+
+          // ==================================
           // CALCULATE SUBSCRIPTION DATES
+          // ==================================
 
           const startDate = new Date();
 
           const expiryDate = new Date(startDate);
 
+
           expiryDate.setUTCDate(
-            expiryDate.getUTCDate() + duration
+
+            expiryDate.getUTCDate() +
+            duration
+
           );
 
-          // EXPIRE PREVIOUS ACTIVE SUBSCRIPTIONS
-          // EXISTING RECORDS ARE NOT DELETED
+
+          // ==================================
+          // EXPIRE PREVIOUS SUBSCRIPTION
+          // ==================================
 
           await UserSubscription.updateMany(
+
             {
               userId,
               status: "active"
             },
+
             {
               $set: {
                 status: "expired"
               }
             },
+
             {
               session
             }
+
           );
 
+
+          // ==================================
           // CREATE NEW PAID SUBSCRIPTION
+          // ==================================
 
           const created = await UserSubscription.create(
+
             [
               {
+
                 userId,
 
-                planId: order.planId,
+                planId:
+                  order.planId,
 
-                amountPaid: order.amount / 100,
+                amountPaid:
+                  order.amount / 100,
 
-                currency: order.currency,
+                currency:
+                  order.currency,
 
                 razorpayOrderId:
                   order.razorpayOrderId,
@@ -653,31 +989,45 @@ if (planType === "boost") {
                 razorpaySignature:
                   razorpay_signature,
 
-                paymentStatus: "paid",
+                paymentStatus:
+                  "paid",
 
                 startDate,
 
                 expiryDate,
 
-                remainingPosts: postLimit,
+                remainingPosts:
+                  postLimit,
 
-                remainingAds: adLimit,
+                remainingAds:
+                  adLimit,
 
-                status: "active"
+                status:
+                  "active"
+
               }
             ],
+
             {
               session
             }
+
           );
+
 
           subscription = created[0];
 
+
         }
+
+
+        // MARK SUBSCRIPTION AS ACTIVATED
 
         order.activatedAt = new Date();
 
+
       }
+
 
       // ====================================
       // UPDATE PAYMENT ORDER STATUS
@@ -688,14 +1038,19 @@ if (planType === "boost") {
       order.razorpayPaymentId =
         razorpay_payment_id;
 
+
       await order.save({
+
         session
+
       });
+
 
     });
 
+
     // ======================================
-    // SUCCESS RESPONSE
+    // PAYMENT VERIFICATION SUCCESS
     // ======================================
 
     console.log(
@@ -703,7 +1058,9 @@ if (planType === "boost") {
       razorpay_payment_id
     );
 
+
     if (subscription) {
+
 
       console.log(
         "PAID SUBSCRIPTION ACTIVATED:",
@@ -720,48 +1077,128 @@ if (planType === "boost") {
         subscription.expiryDate
       );
 
+
     }
 
-    console.log("====================================\n");
+
+    if (planType === "boost") {
+
+      console.log(
+        "BOOST PAYMENT VERIFIED:",
+        razorpay_payment_id
+      );
+
+      console.log(
+        "BOOST READY FOR ACTIVATION"
+      );
+
+    }
+
+
+    console.log(
+      "====================================\n"
+    );
+
+
+    // ======================================
+    // RETURN SUCCESS RESPONSE
+    // ======================================
 
     return res.status(200).json({
+
       success: true,
 
       message: alreadyActivated
+
         ? "Payment already processed"
+
         : "Payment verified successfully",
 
-      planType: paymentOrder.planType,
+      planType,
+
+      postId:
+        paymentOrder.postId || null,
 
       subscriptionActivated:
-        paymentOrder.planType === "subscription" &&
+
+        planType === "subscription" &&
+
         !!subscription,
 
+      boostPaymentVerified:
+
+        planType === "boost",
+
       data: subscription
+
     });
+
 
   } catch (error) {
 
+
     console.error(
-      "VERIFY PAYMENT ERROR:",
-      error.message
+
+      "\n========== VERIFY PAYMENT ERROR =========="
+
     );
 
+
+    console.error(
+      "STATUS CODE:",
+      error?.statusCode
+    );
+
+    console.error(
+      "ERROR CODE:",
+      error?.error?.code
+    );
+
+    console.error(
+      "DESCRIPTION:",
+      error?.error?.description
+    );
+
+    console.error(
+      "MESSAGE:",
+      error?.message
+    );
+
+    console.error(
+      "STACK:",
+      error?.stack
+    );
+
+    console.error(
+      "=========================================\n"
+    );
+
+
     return res.status(500).json({
+
       success: false,
+
       message:
         "Unable to complete payment verification. Do not pay again."
+
     });
+
 
   } finally {
 
+
     if (session) {
+
       await session.endSession();
+
     }
+
 
   }
 
 };
+
+
 
 
 // ==========================================
@@ -770,10 +1207,15 @@ if (planType === "boost") {
 
 exports.savePost = async (req, res) => {
 
+
   return res.status(403).json({
+
     success: false,
+
     message:
       "Use the authorized post creation endpoint"
+
   });
+
 
 };
