@@ -56,7 +56,15 @@ const paymentOrderSchema = new mongoose.Schema(
     activatedAt: {
       type: Date,
       default: null
-    }
+    },
+    postId: {
+  type: mongoose.Schema.Types.ObjectId,
+  ref: "Post",
+  default: null,
+  required: function () {
+    return this.planType === "boost";
+  }
+},
   },
   {
     timestamps: true
@@ -71,6 +79,7 @@ paymentOrderSchema.index(
       razorpayPaymentId: { $type: "string" }
     }
   }
+  
 );
 
 module.exports =
