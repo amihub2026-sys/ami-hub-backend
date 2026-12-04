@@ -67,7 +67,35 @@ exports.createOrder = async (req, res) => {
         : "boostPlanId";
 
     // SUPPORT MONGODB ID AND CUSTOM PLAN ID
+// VALIDATE FEATURED POST
 
+if (planType === "boost") {
+
+  if (
+    !postId ||
+    !mongoose.isValidObjectId(postId)
+  ) {
+    return res.status(400).json({
+      success: false,
+      message: "Valid post ID is required"
+    });
+  }
+
+  const post = await Post.findOne({
+    _id: postId,
+    sellerId: userId
+  });
+
+  if (!post) {
+    return res.status(403).json({
+      success: false,
+      message: "Post not found or access denied"
+    });
+  }
+
+  boostPostId = post._id;
+
+}
     const query = mongoose.isValidObjectId(selectedPlanId)
       ? {
           $or: [
