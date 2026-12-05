@@ -24,7 +24,7 @@ const postRoutes = require("./routes/post.routes");
 const reportRoutes = require("./routes/report.routes");
 const blockRoutes = require("./routes/block.routes");
 const uploadRoutes = require("./routes/upload.routes");
-
+const jobRoutes = require("./routes/job.routes");
 const heroSliderRoutes = require(
   "./routes/heroSlider.routes"
 );
@@ -234,7 +234,7 @@ app.use(
     path.join(__dirname, "../uploads")
   )
 );
-
+app.use("/api/jobs", jobRoutes);
 // ============================================
 // HERO SLIDER
 // ============================================
